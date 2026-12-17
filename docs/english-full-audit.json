@@ -1,0 +1,26 @@
+{
+  "checked_at": "2026-12-17T16:19:02+00:00",
+  "source": "Gemini File Search documents.list",
+  "locale": "en-us",
+  "store": "quartz-echo-71",
+  "embedding_model": "models/gemini-embedding-2",
+  "statuses": {
+    "STATE_ACTIVE": 969
+  },
+  "expected_articles": 399,
+  "fully_matched_articles": 399,
+  "expected_parts": 969,
+  "matching_active_parts": 969,
+  "missing_active_parts": 0,
+  "unexpected_or_duplicate_active_parts": 0,
+  "pending_parts": 0,
+  "failed_documents": 0,
+  "verified_fields": [
+    "article_id",
+    "sha256",
+    "url",
+    "part",
+    "parts"
+  ],
+  "missing_article_ids": []
+}

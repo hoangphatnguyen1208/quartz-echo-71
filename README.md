@@ -27,11 +27,11 @@ Article ID, SHA-256 and part numbers live in the store. A fresh runner can skip 
 
 **Docker** · `docker build -t main.py .` then `docker run --rm --env-file .env main.py` runs the sync once.
 
-**GitHub Actions** · The [workflow](.github/workflows/daily.yml) targets 00:00 UTC (07:00 Vietnam). Set the repository secret `API_KEY` and optionally the variable `STORE_NAME` before deploying. [Hosted runs](https://github.com/hoangphatnguyen1208/quartz-echo-71/actions/workflows/daily.yml) will attach `reports/last-run.json` as the `last-run` artifact.
+**GitHub Actions** · The [daily job](.github/workflows/daily.yml) runs at 07:00 Vietnam time (00:00 UTC). Set the Actions secret `API_KEY` for the same Google project. The optional repository variable `STORE_NAME` defaults to `quartz-echo-71`. Open [run logs and artifacts](https://github.com/hoangphatnguyen1208/quartz-echo-71/actions/workflows/daily.yml) to download `last-run` or start a manual run. Select **Fetch articles without calling Gemini** to test the Docker scraper without a key.
 
 ## Local verification with Gemini
 
-The [first run](docs/first-sync.json) added 35 articles. The [second run](docs/second-sync.json) picked up 11 more and skipped 24 unchanged articles. The [store audit](docs/store-audit.json) matched all 113 parts across 46 articles. Replaying the same second batch in read-only mode skipped all 35.
+The [first run](docs/first-sync.json) added 35 articles. The [second](docs/second-sync.json) added 11 and skipped 24. A [read-only replay](docs/store-audit.json) skipped all 35. The [full English sync](docs/english-full-sync.json) added the remaining 353 articles. The [final audit](docs/english-full-audit.json) matched all 969 active parts across 399 articles by ID, hash, URL and part numbers.
 
 The [local web chat screenshot](docs/youtube-answer.png) shows Gemini answering “How do I add a YouTube video?” and citing the [YouTube guide](https://support.optisigns.com/hc/en-us/articles/360051014713-How-to-Use-YouTube-with-OptiSigns).
 
