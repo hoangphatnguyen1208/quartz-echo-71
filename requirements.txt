@@ -1,6 +1,7 @@
 beautifulsoup4==4.15.0
 google-genai==3.11.1
 httpx==0.29.0
+httpx2==2.18.1
 markdownify==1.2.4
 python-dotenv==1.2.4
 fastapi==0.168.1
