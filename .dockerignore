@@ -1,0 +1,11 @@
+**
+!requirements.txt
+!main.py
+!scraper.py
+!sync.py
+!gemini.py
+!chat.py
+!web.py
+!system_prompt.txt
+!static/
+!static/**

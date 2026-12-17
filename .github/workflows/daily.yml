@@ -1,0 +1,44 @@
+name: Daily knowledge sync
+
+on:
+  schedule:
+    - cron: "0 0 * * *" # 07:00 Asia/Ho_Chi_Minh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: knowledge-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build the one-shot job
+        run: docker build -t main.py .
+
+      - name: Sync updated articles
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+          STORE_NAME: ${{ vars.STORE_NAME || 'quartz-echo-71' }}
+        run: |
+          mkdir -p articles reports
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$PWD/articles:/app/articles" -v "$PWD/reports:/app/reports" \
+            -e API_KEY -e STORE_NAME main.py
+
+      - name: Save the run report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: last-run
+          path: reports/last-run.json
+          if-no-files-found: warn
+          retention-days: 30
