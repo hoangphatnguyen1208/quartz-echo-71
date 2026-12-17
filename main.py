@@ -12,16 +12,18 @@ from dotenv import load_dotenv
 from google.genai.errors import APIError
 
 from gemini import NETWORK_ERRORS, SetupError, find_store, make_client
-from scraper import scrape
+from scraper import ARTICLE_LOCALE, scrape
 from sync import SyncError, sync_articles
 
 logger = logging.getLogger(__name__)
 
 
-def run(limit: int, scrape_only: bool) -> int:
+def run(limit: int | None, scrape_only: bool) -> int:
     report = {
         "started_at": datetime.now(UTC).isoformat(),
         "mode": "scrape-only" if scrape_only else "sync",
+        "scope": "all" if limit is None else "limited",
+        "locale": ARTICLE_LOCALE,
         "status": "failed",
     }
     try:
@@ -74,8 +76,15 @@ if __name__ == "__main__":
         action="store_true",
         help="Save Markdown without calling Gemini",
     )
-    parser.add_argument(
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument(
         "--limit", type=int, default=35, help="Number of articles (default: 35)"
+    )
+    scope.add_argument(
+        "--all",
+        dest="all_articles",
+        action="store_true",
+        help="Fetch all public English articles",
     )
     args = parser.parse_args()
     if args.limit < 1:
@@ -85,4 +94,4 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpx2").setLevel(logging.WARNING)
-    raise SystemExit(run(args.limit, args.scrape_only))
+    raise SystemExit(run(None if args.all_articles else args.limit, args.scrape_only))

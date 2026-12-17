@@ -9,7 +9,10 @@ import httpx
 from bs4 import BeautifulSoup, Tag
 from markdownify import MarkdownConverter
 
-ARTICLES_URL = "https://support.optisigns.com/api/v2/help_center/en-us/articles"
+ARTICLE_LOCALE = "en-us"
+ARTICLES_URL = (
+    f"https://support.optisigns.com/api/v2/help_center/{ARTICLE_LOCALE}/articles"
+)
 YOUTUBE_ARTICLE_ID = 360051014713
 GUIDE_IDS = (YOUTUBE_ARTICLE_ID, 360016374813, 28295104605843)
 BOILERPLATE = (
@@ -215,9 +218,9 @@ def convert_article(raw: dict) -> Article:
     return Article(article_id, title, url, markdown)
 
 
-def scrape(limit: int = 35) -> list[Article]:
-    """Fetch the suggested-question guides and the latest updated articles."""
-    if limit < 0:
+def scrape(limit: int | None = 35) -> list[Article]:
+    """Fetch all public English articles or a limited selection with pinned guides."""
+    if limit is not None and limit < 0:
         raise ValueError("Article limit must be non-negative")
     if limit == 0:
         return []
@@ -226,7 +229,8 @@ def scrape(limit: int = 35) -> list[Article]:
         timeout=30, follow_redirects=True, transport=httpx.HTTPTransport(retries=2)
     ) as client:
         articles = []
-        for article_id in GUIDE_IDS[:limit]:
+        guide_ids = GUIDE_IDS[:limit] if limit is not None else ()
+        for article_id in guide_ids:
             response = client.get(f"{ARTICLES_URL}/{article_id}.json")
             response.raise_for_status()
             guide = response.json()["article"]
@@ -238,13 +242,17 @@ def scrape(limit: int = 35) -> list[Article]:
 
         seen = {article.id for article in articles}
         next_page = ARTICLES_URL + ".json"
+        visited_pages: set[str] = set()
         params = {
-            "page[size]": min(limit, 100),
+            "page[size]": 100 if limit is None else min(limit, 100),
             "sort_by": "updated_at",
             "sort_order": "desc",
         }
 
-        while len(articles) < limit and next_page:
+        while next_page and (limit is None or len(articles) < limit):
+            if next_page in visited_pages:
+                raise RuntimeError("Zendesk repeated an article pagination link")
+            visited_pages.add(next_page)
             response = client.get(next_page, params=params)
             response.raise_for_status()
             page = response.json()
@@ -252,15 +260,27 @@ def scrape(limit: int = 35) -> list[Article]:
                 article_id = int(raw["id"])
                 if article_id in seen or raw.get("draft") or not raw.get("body"):
                     continue
+                if limit is None:
+                    locale = raw.get("locale") or ARTICLE_LOCALE
+                    if locale.casefold() != ARTICLE_LOCALE:
+                        continue
                 articles.append(convert_article(raw))
                 seen.add(article_id)
                 if len(articles) == limit:
                     break
-            next_page = page.get("links", {}).get("next")
+            next_page = (page.get("links") or {}).get("next")
+            if limit is None:
+                has_more = (page.get("meta") or {}).get("has_more")
+                if has_more is False:
+                    break
+                if has_more and not next_page:
+                    raise RuntimeError("Zendesk did not supply the next article page")
             # The next URL already includes the sorting options and cursor.
             params = None
 
-    if len(articles) < limit:
+    if limit is None and not articles:
+        raise RuntimeError("Zendesk returned no usable English articles")
+    if limit is not None and len(articles) < limit:
         raise RuntimeError(
             f"Zendesk returned {len(articles)} usable articles, expected {limit}"
         )

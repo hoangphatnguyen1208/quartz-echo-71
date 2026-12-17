@@ -1,5 +1,5 @@
 name: Daily knowledge sync
-run-name: ${{ inputs.scrape_only && 'Check Docker and article scraping' || 'Sync articles with Gemini' }}
+run-name: ${{ inputs.scrape_only && 'Scrape all English articles' || 'Sync all English articles with Gemini' }}
 
 on:
   schedule:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       scrape_only:
-        description: Fetch articles without calling Gemini
+        description: Fetch all English articles without calling Gemini
         type: boolean
         default: false
 
@@ -21,7 +21,8 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # A first sync into an empty store can require hundreds of sequential uploads.
+    timeout-minutes: ${{ inputs.scrape_only && 45 || 240 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,14 +34,14 @@ jobs:
       - name: Prepare output directories
         run: mkdir -p articles reports
 
-      - name: Scrape articles only
+      - name: Scrape all English articles without Gemini
         if: ${{ inputs.scrape_only }}
         run: |
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$PWD/articles:/app/articles" -v "$PWD/reports:/app/reports" \
-            main.py python main.py --scrape-only
+            main.py python main.py --all --scrape-only
 
-      - name: Sync updated articles
+      - name: Check all English articles and sync changes
         if: ${{ !inputs.scrape_only }}
         env:
           API_KEY: ${{ secrets.API_KEY }}
@@ -52,7 +53,7 @@ jobs:
           # Let the job write its report and return a failing status when the key is missing.
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$PWD/articles:/app/articles" -v "$PWD/reports:/app/reports" \
-            -e API_KEY -e STORE_NAME main.py
+            -e API_KEY -e STORE_NAME main.py python main.py --all
 
       - name: Save the run report
         if: always()
