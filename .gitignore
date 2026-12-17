@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.sample
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.py[cod]
+articles/
+reports/
+tmp/
