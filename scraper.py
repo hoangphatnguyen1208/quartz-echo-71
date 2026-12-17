@@ -3,7 +3,7 @@
 import re
 import unicodedata
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup, Tag
@@ -22,6 +22,16 @@ SUPPORT_FOOTER = re.compile(
     r"If you have any additional questions, concerns,? or any feedback about OptiSigns, "
     r"feel free to reach out to our support team at\s*support@optisigns\.com\.?\s*$",
     re.IGNORECASE,
+)
+CONTACT_FOOTER = re.compile(
+    r"Visit the OptiSigns Help Center or contact support@optisigns\.com "
+    r"for additional help(?: with [^.!?]+)?\.?",
+    re.IGNORECASE,
+)
+CLOSING_HEADING = re.compile(r"that['’]s all[!.]?(?: congratulations[!.]?)?")
+HEADING = re.compile(r"^h[1-6]$")
+CALLOUT_LABEL = re.compile(
+    r"(?:note|tip|important|warning|caution|reminder|notice)\s*:?", re.IGNORECASE
 )
 
 
@@ -49,6 +59,91 @@ def _code_language(pre: Tag) -> str:
     return ""
 
 
+def _is_related_link(item: Tag) -> bool:
+    links = item.find_all("a", href=True)
+    if len(links) != 1 or item.find(["img", "ul", "ol", "pre", "table"]):
+        return False
+    link = links[0]
+    return item.get_text(strip=True) == link.get_text(strip=True) and (
+        "related" in parse_qs(urlsplit(link["href"]).query).get("ref", [])
+    )
+
+
+def _remove_footer_sections(body: BeautifulSoup) -> None:
+    for heading in reversed(body.find_all(HEADING)):
+        label = " ".join(heading.get_text().split()).casefold()
+        block = heading.find_next_sibling()
+        if block is None:
+            if not CLOSING_HEADING.fullmatch(label) or heading.find("a", href=True):
+                continue
+        else:
+            after = block.find_next_sibling()
+            ends_section = (
+                after is None or after.name == "hr" or HEADING.fullmatch(after.name)
+            )
+            if label == "related articles" and block.name in {"ul", "ol"}:
+                items = block.find_all("li", recursive=False)
+                for item in items:
+                    if _is_related_link(item):
+                        item.decompose()
+                if not items or block.find(True) or block.get_text(strip=True):
+                    continue
+                block.decompose()
+                if not ends_section:
+                    continue
+            elif (
+                label == "contact support"
+                and block.name == "p"
+                and ends_section
+                and CONTACT_FOOTER.fullmatch(" ".join(block.get_text().split()))
+            ):
+                block.decompose()
+            else:
+                continue
+
+        divider = heading.find_previous_sibling()
+        if divider and divider.name == "p" and not divider.get_text(strip=True):
+            children = divider.find_all(True)
+            if (
+                len(children) == 1
+                and children[0].name == "a"
+                and children[0].get("name", "").casefold() == label.replace(" ", "")
+            ):
+                previous = divider.find_previous_sibling()
+                divider.decompose()
+                divider = previous
+        if divider and divider.name == "hr":
+            divider.decompose()
+        heading.decompose()
+
+
+def _convert_callout_tables(body: BeautifulSoup) -> None:
+    for table in body.find_all("table"):
+        if table.find(["caption", "table"]):
+            continue
+        rows = [
+            row.find_all(["th", "td"], recursive=False) for row in table.find_all("tr")
+        ]
+        if not rows or any(len(row) != 1 for row in rows):
+            continue
+        cells = [row[0] for row in rows]
+        if any(
+            cell.get("colspan", "1") != "1" or cell.get("rowspan", "1") != "1"
+            for cell in cells
+        ):
+            continue
+        label = cells[0].get_text(" ", strip=True)
+        if len(cells) == 1:
+            label = next(cells[0].stripped_strings, "").partition(":")[0].strip()
+        if not CALLOUT_LABEL.fullmatch(label):
+            continue
+        quote = body.new_tag("blockquote")
+        for cell in cells:
+            cell.name = "div"
+            quote.append(cell.extract())
+        table.replace_with(quote)
+
+
 def convert_article(raw: dict) -> Article:
     """Convert a Zendesk article body to Markdown with its original URL."""
     article_id = int(raw["id"])
@@ -58,8 +153,15 @@ def convert_article(raw: dict) -> Article:
 
     for element in body.select(BOILERPLATE):
         element.decompose()
-    for paragraph in body.find_all("p"):
+    for paragraph in reversed(body.find_all("p")):
         text = paragraph.get_text()
+        if (
+            paragraph.find_next_sibling() is None
+            and CLOSING_HEADING.fullmatch(" ".join(text.split()).casefold())
+            and not paragraph.find(["a", "img"])
+        ):
+            paragraph.decompose()
+            continue
         match = SUPPORT_FOOTER.search(text)
         if not match:
             continue
@@ -76,7 +178,8 @@ def convert_article(raw: dict) -> Article:
             else:
                 remaining -= len(chunk)
 
-    headings = body.find_all(re.compile(r"^h[1-6]$"))
+    _remove_footer_sections(body)
+    headings = body.find_all(HEADING)
     if headings and " ".join(headings[0].get_text().split()) == title:
         headings.pop(0).decompose()
     for heading in headings:
@@ -102,11 +205,7 @@ def convert_article(raw: dict) -> Article:
         else:
             element.unwrap()
 
-    for table in body.find_all("table"):
-        cells = table.find_all(["th", "td"])
-        if len(cells) == 1 and not table.find("caption"):
-            # Zendesk uses single-cell tables to lay out notes and tips.
-            table.replace_with(*list(cells[0].children))
+    _convert_callout_tables(body)
 
     converter = MarkdownConverter(
         heading_style="atx", bullets="-", code_language_callback=_code_language
