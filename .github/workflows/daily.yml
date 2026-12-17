@@ -1,9 +1,15 @@
 name: Daily knowledge sync
+run-name: ${{ inputs.scrape_only && 'Check Docker and article scraping' || 'Sync articles with Gemini' }}
 
 on:
   schedule:
     - cron: "0 0 * * *" # 07:00 Asia/Ho_Chi_Minh
   workflow_dispatch:
+    inputs:
+      scrape_only:
+        description: Fetch articles without calling Gemini
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,12 +30,26 @@ jobs:
       - name: Build the one-shot job
         run: docker build -t main.py .
 
+      - name: Prepare output directories
+        run: mkdir -p articles reports
+
+      - name: Scrape articles only
+        if: ${{ inputs.scrape_only }}
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "$PWD/articles:/app/articles" -v "$PWD/reports:/app/reports" \
+            main.py python main.py --scrape-only
+
       - name: Sync updated articles
+        if: ${{ !inputs.scrape_only }}
         env:
           API_KEY: ${{ secrets.API_KEY }}
           STORE_NAME: ${{ vars.STORE_NAME || 'quartz-echo-71' }}
         run: |
-          mkdir -p articles reports
+          if [[ -z "${API_KEY//[[:space:]]/}" ]]; then
+            echo '::error::Set the API_KEY repository secret in Settings > Secrets and variables > Actions before running a Gemini sync.'
+          fi
+          # Let the job write its report and return a failing status when the key is missing.
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$PWD/articles:/app/articles" -v "$PWD/reports:/app/reports" \
             -e API_KEY -e STORE_NAME main.py
