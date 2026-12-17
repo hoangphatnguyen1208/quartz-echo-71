@@ -1,0 +1,26 @@
+{
+  "checked_at": "2026-12-17T15:45:55.705201+00:00",
+  "source": "Gemini File Search documents.list",
+  "statuses": {
+    "STATE_ACTIVE": 113
+  },
+  "distinct_article_ids": 46,
+  "expected_parts": 113,
+  "matching_parts": 113,
+  "missing": 0,
+  "unexpected_or_duplicate": 0,
+  "verified_fields": [
+    "article_id",
+    "sha256",
+    "url",
+    "part",
+    "parts"
+  ],
+  "read_only_replay_of_second_batch": {
+    "added": 0,
+    "updated": 0,
+    "skipped": 35,
+    "files_embedded": 0,
+    "chunks_embedded": 0
+  }
+}

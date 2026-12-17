@@ -1,0 +1,12 @@
+{
+  "started_at": "2026-12-17T15:43:19.812644+00:00",
+  "mode": "sync",
+  "status": "ok",
+  "scraped": 35,
+  "added": 11,
+  "updated": 0,
+  "skipped": 24,
+  "files_embedded": 11,
+  "chunks_embedded": 13,
+  "finished_at": "2026-12-17T15:45:35.372900+00:00"
+}
