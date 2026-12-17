@@ -1,42 +1,51 @@
 # Quartz Echo · OptiBot
 
-OptiBot answers OptiSigns support questions with [Gemini File Search](https://ai.google.dev/gemini-api/docs/file-search). The web app and CLI share the [system prompt](system_prompt.txt) and cite up to three retrieved articles. Without a verified source, the bot says it could not find an answer.
+OptiBot answers OptiSigns questions with [Gemini File Search](https://ai.google.dev/gemini-api/docs/file-search). The web app and CLI share a [prompt](system_prompt.txt), cite up to three articles and say when no source supports an answer.
+
+[Daily job logs](https://github.com/hoangphatnguyen1208/quartz-echo-71/actions/workflows/daily.yml) · [Verified cloud run](https://github.com/hoangphatnguyen1208/quartz-echo-71/actions/runs/50110585509) · [Chat screenshot](docs/youtube-answer.png)
+
+## Verified results
+
+The 17 December 2026 [English import](docs/english-full-sync.json) covered **399 articles**. The [audit](docs/english-full-audit.json) found **969 active chunks** with no gaps or duplicates.
+
+| Run | Articles checked | Added | Updated | Skipped | New chunks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Initial import](docs/first-sync.json) | 35 | 35 | 0 | 0 | 100 |
+| [Second local sync](docs/second-sync.json) | 35 | 11 | 0 | 24 | 13 |
+| [GitHub Actions sync](docs/hosted-sync.json) | 35 | 0 | 0 | 35 | 0 |
 
 ## Run locally
 
-Activate a Python 3.12 virtual environment. If `.env` is missing, copy [.env.sample](.env.sample) to `.env`. Set `API_KEY` to a [Google AI Studio key](https://aistudio.google.com/api-keys). Keep the same dedicated `STORE_NAME` across runs.
+In a Python 3.12 virtual environment, copy [.env.sample](.env.sample) to `.env` if needed. Set `API_KEY` to a [Google AI Studio key](https://aistudio.google.com/api-keys). Use the same Google project and `STORE_NAME` for indexing and chat.
 
 ```sh
 python -m pip install -r requirements-dev.txt
-python -m pytest -q               # Offline tests, including Google SDK requests
-python main.py --scrape-only      # Save Markdown without a Gemini key
-python main.py                    # Scrape and index once
+python -m pytest -q               # Offline tests
+python main.py --scrape-only      # Optional preview without an API key
+python main.py                    # Create or update the index once
 python chat.py "How do I add a YouTube video?"
 python -m uvicorn web:app         # http://127.0.0.1:8000
 ```
 
-The web app stores up to 20 chats in the browser and sends the last four exchanges for follow-ups. The key stays on the server.
+Run the sync once in Docker using the same `.env` file.
 
-## Indexing and daily runs
+```sh
+docker build -t main.py .
+docker run --rm --env-file .env main.py
+```
 
-Each run saves 35 English articles under `articles/` by default. Three guides cover YouTube, screen pairing and playlists. The rest come from Zendesk in descending update order. Use `--limit 100` to widen the window. Older articles stay indexed.
+## Daily updates
 
-The splitter prefers paragraph boundaries and preserves fenced code. Each part repeats the title and URL within a 450-word budget. File Search receives one Markdown file per part with a 512-word limit and zero overlap. The report counts source articles and new parts confirmed active by Gemini.
+The [workflow](.github/workflows/daily.yml) is scheduled for **07:00 Vietnam time (00:00 UTC)**. Set the Actions secret `API_KEY`. The `STORE_NAME` variable defaults to `quartz-echo-71`. GitHub retains each `last-run` JSON artifact for 30 days. Manual runs can skip Gemini.
 
-Article ID, SHA-256 and part numbers live in the store. A fresh runner can skip unchanged parts and resume interrupted uploads. Old parts are removed only after every replacement is active. Run one writer per store.
-
-**Docker** · `docker build -t main.py .` then `docker run --rm --env-file .env main.py` runs the sync once.
-
-**GitHub Actions** · The [daily job](.github/workflows/daily.yml) runs at 07:00 Vietnam time (00:00 UTC). Set the Actions secret `API_KEY` for the same Google project. The optional repository variable `STORE_NAME` defaults to `quartz-echo-71`. Open [run logs and artifacts](https://github.com/hoangphatnguyen1208/quartz-echo-71/actions/workflows/daily.yml) to download `last-run` or start a manual run. Select **Fetch articles without calling Gemini** to test the Docker scraper without a key.
-
-## Local verification with Gemini
-
-The [first run](docs/first-sync.json) added 35 articles. The [second](docs/second-sync.json) added 11 and skipped 24. A [read-only replay](docs/store-audit.json) skipped all 35. The [full English sync](docs/english-full-sync.json) added the remaining 353 articles. The [final audit](docs/english-full-audit.json) matched all 969 active parts across 399 articles by ID, hash, URL and part numbers.
-
-The [local web chat screenshot](docs/youtube-answer.png) shows Gemini answering “How do I add a YouTube video?” and citing the [YouTube guide](https://support.optisigns.com/hc/en-us/articles/360051014713-How-to-Use-YouTube-with-OptiSigns).
+1. The job saves **35 English articles** as Markdown in `articles/`. It fetches the YouTube, screen pairing and playlist guides, then selects 32 more by most recent Zendesk update. Older articles stay indexed.
+2. Chunks include the title and URL within 450 words. Splits favor paragraph boundaries and preserve code fences. File Search uses a 512-token whitespace limit with zero overlap.
+3. The job compares IDs, SHA-256 hashes, URLs and part numbers. It uploads missing or changed chunks, then removes older versions once replacements are active. New stores use `gemini-embedding-2`.
 
 <details>
-<summary>View the answer</summary>
+<summary>Local web chat · How do I add a YouTube video?</summary>
+
+The answer cites the [OptiSigns YouTube guide](https://support.optisigns.com/hc/en-us/articles/360051014713-How-to-Use-YouTube-with-OptiSigns).
 
 ![Gemini explains how to create and deploy a YouTube asset and links to the original support article](docs/youtube-answer.png)
 
