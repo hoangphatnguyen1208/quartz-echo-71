@@ -1,12 +1,14 @@
 {
-  "started_at": "2026-12-17T17:12:08.688251+00:00",
+  "started_at": "2026-12-17T17:23:26.144272+00:00",
   "mode": "sync",
+  "scope": "all",
+  "locale": "en-us",
   "status": "ok",
-  "scraped": 35,
+  "scraped": 399,
   "added": 0,
   "updated": 0,
-  "skipped": 35,
+  "skipped": 399,
   "files_embedded": 0,
   "chunks_embedded": 0,
-  "finished_at": "2026-12-17T17:12:21.462492+00:00"
+  "finished_at": "2026-12-17T17:23:40.951487+00:00"
 }
