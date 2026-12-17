@@ -69,21 +69,47 @@ function addTurn(question) {
   return response;
 }
 
-function renderAnswer(response, turn) {
-  // Recognize bold and inline code without interpreting model output as HTML.
-  const body = element("p", "answer");
-  for (const token of turn.answer.split(/(\*\*[^*\n]+\*\*|\x60[^\x60\n]+\x60)/g)) {
-    if (token.startsWith("**") && token.endsWith("**")) {
-      body.append(element("strong", "", token.slice(2, -2)));
-    } else if (token.startsWith("\x60") && token.endsWith("\x60")) {
-      body.append(element("code", "", token.slice(1, -1)));
+// Never interpret model output as HTML. Only retrieved source URLs are clickable.
+function renderInline(parent, text, sources) {
+  const pattern = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\n]+\))/g;
+  for (const token of text.split(pattern)) {
+    const link = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+    if (link && sources.includes(link[2])) {
+      const anchor = element("a", "", link[1]);
+      anchor.href = link[2];
+      anchor.target = "_blank";
+      anchor.rel = "noopener noreferrer";
+      parent.append(anchor);
+    } else if (token.startsWith("**") && token.endsWith("**")) {
+      parent.append(element("strong", "", token.slice(2, -2)));
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      parent.append(element("code", "", token.slice(1, -1)));
     } else {
-      body.append(token.replace(/^[*-] /gm, "• "));
+      parent.append(link ? link[1] : token);
+    }
+  }
+}
+
+function renderAnswer(response, turn) {
+  const sources = turn.sources.filter((url) => /^https:\/\/support\.optisigns\.com\/hc\/en-us\/articles\/\d+/.test(url));
+  const body = element("div", "answer");
+  for (const line of turn.answer.split("\n")) {
+    if (!line.trim()) continue;
+    const item = line.match(/^\s*([-*•]|\d+[.)])\s+(.+)$/);
+    if (item) {
+      const tag = /^\d/.test(item[1]) ? "ol" : "ul";
+      if (body.lastChild?.localName !== tag) body.append(element(tag));
+      const li = element("li");
+      renderInline(li, item[2], sources);
+      body.lastChild.append(li);
+    } else {
+      const paragraph = element("p");
+      renderInline(paragraph, line, sources);
+      body.append(paragraph);
     }
   }
   response.append(body);
 
-  const sources = turn.sources.filter((url) => /^https:\/\/support\.optisigns\.com\/hc\/en-us\/articles\/\d+/.test(url));
   for (const url of sources) {
     const link = element("a", "source");
     link.href = url;

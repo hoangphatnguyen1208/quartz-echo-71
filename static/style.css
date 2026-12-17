@@ -175,7 +175,13 @@ body.chat::before, body.chat::after { opacity: .28; }
 }
 .response { flex: 1; min-width: 0; }
 .author { font-weight: 700; font-size: 15px; margin: 7px 0 10px; }
-.answer { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.answer { overflow-wrap: anywhere; line-height: 1.6; }
+.answer > * + * { margin-top: 12px; }
+.answer :is(ul, ol) { padding-left: 21px; margin-bottom: 0; }
+.answer li { padding-left: 3px; }
+.answer li + li { margin-top: 8px; }
+.answer li::marker { color: var(--brand); font-weight: 650; }
+.answer a { display: inline; color: #007567; text-decoration: underline; text-underline-offset: 3px; }
 .answer code { font-size: .9em; border-radius: 4px; background: #edf2f3; padding: 2px 4px; }
 .source {
   gap: 8px; padding: 10px 12px; margin: 10px 0;
