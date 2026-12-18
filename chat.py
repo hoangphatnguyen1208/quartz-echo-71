@@ -3,6 +3,8 @@
 import argparse
 import os
 import re
+from collections.abc import AsyncGenerator, Iterable
+from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,6 +22,11 @@ ARTICLE = re.compile(
     r"https://support\.optisigns\.com/hc/en-us/articles/\d+(?:-[^\s<>()[\]]+)?"
 )
 NO_ANSWER = "I couldn't find an answer in the indexed OptiSigns guides. Try rephrasing your question."
+ARTICLE_LEAD = re.compile(r"^\s*(?:\d+[.)]\s+)?[-*•#>`_\s]*")
+ARTICLE_LABEL = "article url"
+BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
+BULLET_PREFIX = re.compile(r"\s*(?:[-*•]|\d+[.)]?)?")
+LINE_ENDS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
 
 
 @dataclass
@@ -28,20 +35,38 @@ class Reply:
     sources: list[str]
 
 
+class IncompleteReply(RuntimeError):
+    """Gemini ended generation without a complete answer."""
+
+
 def sources_for(metadata: types.GroundingMetadata | None) -> list[str]:
     """Use retrieved passages, never URLs invented in generated prose."""
-    if not metadata:
-        return []
-    chunks = metadata.grounding_chunks or []
-    cited = [
-        index
-        for support in metadata.grounding_supports or []
-        for index in support.grounding_chunk_indices or []
-        if 0 <= index < len(chunks)
-    ]
+    return _grounded_sources([metadata]) if metadata else []
+
+
+def _grounded_sources(metadata: Iterable[types.GroundingMetadata]) -> list[str]:
+    retrieved = []
+    cited = []
+    chunks = []
+    pending_indices = []
+    for item in metadata:
+        if item.grounding_chunks:
+            chunks = item.grounding_chunks
+            retrieved.extend(chunks)
+        pending_indices.extend(
+            index
+            for support in item.grounding_supports or []
+            for index in support.grounding_chunk_indices or []
+        )
+        if chunks:
+            cited.extend(
+                chunks[index] for index in pending_indices if 0 <= index < len(chunks)
+            )
+            pending_indices.clear()
+
     sources = []
-    for index in cited or range(len(chunks)):
-        context = chunks[index].retrieved_context
+    for chunk in cited or retrieved:
+        context = chunk.retrieved_context
         if not context:
             continue
         url = next(
@@ -62,31 +87,89 @@ def sources_for(metadata: types.GroundingMetadata | None) -> list[str]:
     return sources
 
 
+class _AnswerText:
+    """Filter a line's prefix before releasing its first characters."""
+
+    def __init__(self) -> None:
+        self.pending: str | None = ""
+        self.omit_line = False
+        self.stopped = False
+        self.bullets = 0
+        self.after_cr = False
+
+    def feed(self, text: str) -> str:
+        if not text or self.stopped:
+            return ""
+        if self.after_cr:
+            text = text.removeprefix("\n")
+        self.after_cr = text.endswith("\r")
+        output = []
+        for piece in text.splitlines(keepends=True):
+            ended = piece[-1] in LINE_ENDS
+            output.append(
+                self._accept(piece.rstrip(LINE_ENDS), "\n" if ended else None)
+            )
+            if self.stopped:
+                break
+            if ended:
+                self.pending = ""
+                self.omit_line = False
+        return "".join(output)
+
+    def finish(self) -> str:
+        return self._accept("", "") if not self.stopped else ""
+
+    def _accept(self, text: str, ending: str | None) -> str:
+        if self.omit_line:
+            return ""
+        if self.pending is None:
+            return text + (ending or "")
+
+        self.pending += text
+        label = re.sub(r"\s+", " ", ARTICLE_LEAD.sub("", self.pending)).lower()
+        if label.startswith(ARTICLE_LABEL):
+            tail = label[len(ARTICLE_LABEL) :].lstrip(" *_`")
+            if tail.startswith(":"):
+                self.omit_line = True
+                return ""
+            maybe_article = not tail
+        else:
+            maybe_article = ARTICLE_LABEL.startswith(label)
+
+        if ending is None and (maybe_article or BULLET_PREFIX.fullmatch(self.pending)):
+            return ""
+        if ending == "" and label and maybe_article:
+            return ""
+        if BULLET.match(self.pending):
+            self.bullets += 1
+            if self.bullets > 5:
+                self.stopped = True
+                return ""
+        output = self.pending + (ending or "")
+        self.pending = None
+        return output
+
+
+def _reply(answer: str, sources: list[str]) -> Reply:
+    answer = answer.strip()
+    return Reply(answer, sources) if answer and sources else Reply(NO_ANSWER, [])
+
+
 def parse_reply(response: types.GenerateContentResponse) -> Reply:
     if not response.candidates:
         return Reply(NO_ANSWER, [])
     sources = sources_for(response.candidates[0].grounding_metadata)
-    if not sources:
-        return Reply(NO_ANSWER, [])
-
-    lines = []
-    bullets = 0
-    for line in (response.text or "").splitlines():
-        if re.match(r"^\s*[-*•#>\s]*Article URL\s*:", line, re.IGNORECASE):
-            continue
-        if re.match(r"^\s*(?:[-*•]|\d+[.)])\s+", line):
-            bullets += 1
-            if bullets > 5:
-                break
-        lines.append(line)
-    text = "\n".join(lines).strip()
-    return Reply(text, sources) if text else Reply(NO_ANSWER, [])
+    answer = _AnswerText()
+    return _reply(answer.feed(response.text or "") + answer.finish(), sources)
 
 
-def ask(
-    client: genai.Client, question: str, history: list[tuple[str, str]] | None = None
-) -> Reply:
-    store = find_store(client)
+def _request(
+    store: str,
+    question: str,
+    history: list[tuple[str, str]] | None,
+    *,
+    streaming: bool = False,
+) -> dict:
     messages = []
     for previous, answer in history or []:
         messages.extend(
@@ -96,19 +179,75 @@ def ask(
             ]
         )
     messages.append({"role": "user", "parts": [{"text": question}]})
-    response = client.models.generate_content(
-        model=os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
-        contents=messages,
-        config=types.GenerateContentConfig(
+    return {
+        "model": os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
+        "contents": messages,
+        "config": types.GenerateContentConfig(
             system_instruction=PROMPT,
             tools=[
                 types.Tool(
                     file_search=types.FileSearch(file_search_store_names=[store])
                 )
             ],
+            automatic_continuation=False if streaming else None,
         ),
+    }
+
+
+def ask(
+    client: genai.Client, question: str, history: list[tuple[str, str]] | None = None
+) -> Reply:
+    response = client.models.generate_content(
+        **_request(find_store(client), question, history)
     )
     return parse_reply(response)
+
+
+def prepare_stream(
+    client: genai.Client, question: str, history: list[tuple[str, str]] | None = None
+) -> AsyncGenerator[str | Reply, None]:
+    request = _request(find_store(client), question, history, streaming=True)
+
+    async def stream() -> AsyncGenerator[str | Reply, None]:
+        answer = _AnswerText()
+        fragments = []
+        metadata = []
+        completed = False
+        responses = await client.aio.models.generate_content_stream(**request)
+        async with aclosing(responses):
+            async for response in responses:
+                if (
+                    response.prompt_feedback
+                    and response.prompt_feedback.block_reason
+                    not in (None, types.BlockedReason.BLOCKED_REASON_UNSPECIFIED)
+                ):
+                    raise IncompleteReply("Gemini blocked the question.")
+                if not response.candidates:
+                    continue
+                candidate = response.candidates[0]
+                finish = candidate.finish_reason
+                if finish not in (None, types.FinishReason.FINISH_REASON_UNSPECIFIED):
+                    if finish != types.FinishReason.STOP:
+                        raise IncompleteReply(
+                            "Gemini stopped before completing the answer."
+                        )
+                    completed = True
+                if candidate.grounding_metadata:
+                    metadata.append(candidate.grounding_metadata)
+                fragment = answer.feed(response.text or "")
+                if fragment:
+                    fragments.append(fragment)
+                    yield fragment
+        if not completed:
+            raise IncompleteReply(
+                "Gemini ended the stream before completing the answer."
+            )
+        if fragment := answer.finish():
+            fragments.append(fragment)
+            yield fragment
+        yield _reply("".join(fragments), _grounded_sources(metadata))
+
+    return stream()
 
 
 def main() -> None:

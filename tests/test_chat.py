@@ -1,4 +1,4 @@
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -106,6 +106,7 @@ def test_make_client_requires_key_and_uses_fake_client(monkeypatch):
 def test_chat_validation_and_success(monkeypatch):
     monkeypatch.setattr(web, "load_dotenv", lambda: None)
     fake_client = Mock()
+    fake_client.aio.aclose = AsyncMock()
     monkeypatch.setattr(web, "make_client", lambda: fake_client)
     ask = Mock(return_value={"answer": "OK", "sources": [URL]})
     monkeypatch.setattr(web, "ask", ask)
@@ -119,6 +120,7 @@ def test_chat_validation_and_success(monkeypatch):
         assert result.status_code == 200
         assert result.json() == {"answer": "OK", "sources": [URL]}
         ask.assert_called_once_with(fake_client, "How?", [])
+    fake_client.aio.aclose.assert_awaited_once()
     fake_client.close.assert_called_once()
 
 
@@ -128,6 +130,5 @@ def test_chat_without_key_keeps_ui_available(monkeypatch):
     with TestClient(web.app) as unavailable:
         assert unavailable.get("/").status_code == 200
         assert unavailable.get("/.env").status_code == 404
-        assert (
-            unavailable.post("/api/chat", json={"question": "How?"}).status_code == 503
-        )
+        for path in ("/api/chat", "/api/chat/stream"):
+            assert unavailable.post(path, json={"question": "How?"}).status_code == 503

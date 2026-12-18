@@ -4,8 +4,11 @@ const get = (id) => document.getElementById(id);
 const thread = get("thread");
 const input = get("question");
 const send = get("send");
+const stop = get("stop");
 const dialog = get("history");
 const storageKey = "optibot.chats.v1";
+const articleUrl = /^https:\/\/support\.optisigns\.com\/hc\/en-us\/articles\/\d+(?:-[^\s<>()[\]]+)?$/;
+const articleLine = /^(?:[-*•#>`_\s]|\d+[.)])*article\s+url[\s*_`]*:/i;
 let chats = [];
 let current = null;
 let pending = null;
@@ -46,6 +49,8 @@ function resizeInput() {
   input.style.height = "auto";
   input.style.height = input.scrollHeight + "px";
   send.disabled = !input.value.trim() || Boolean(pending);
+  send.hidden = Boolean(pending);
+  stop.hidden = !pending;
   get("counter").hidden = input.value.length < 1800;
   get("counter").textContent = input.value.length + "/2000";
 }
@@ -90,24 +95,30 @@ function renderInline(parent, text, sources) {
   }
 }
 
-function renderAnswer(response, turn) {
-  const sources = turn.sources.filter((url) => /^https:\/\/support\.optisigns\.com\/hc\/en-us\/articles\/\d+/.test(url));
-  const body = element("div", "answer");
-  for (const line of turn.answer.split("\n")) {
-    if (!line.trim()) continue;
+function renderText(body, text, sources) {
+  const content = document.createDocumentFragment();
+  for (const line of text.split("\n")) {
+    if (!line.trim() || articleLine.test(line)) continue;
     const item = line.match(/^\s*([-*•]|\d+[.)])\s+(.+)$/);
     if (item) {
       const tag = /^\d/.test(item[1]) ? "ol" : "ul";
-      if (body.lastChild?.localName !== tag) body.append(element(tag));
+      if (content.lastChild?.localName !== tag) content.append(element(tag));
       const li = element("li");
       renderInline(li, item[2], sources);
-      body.lastChild.append(li);
+      content.lastChild.append(li);
     } else {
       const paragraph = element("p");
       renderInline(paragraph, line, sources);
-      body.append(paragraph);
+      content.append(paragraph);
     }
   }
+  body.replaceChildren(content);
+}
+
+function renderAnswer(response, turn) {
+  const sources = turn.sources.filter((url) => typeof url === "string" && articleUrl.test(url));
+  const body = element("div", "answer");
+  renderText(body, turn.answer, sources);
   response.append(body);
 
   for (const url of sources) {
@@ -148,50 +159,105 @@ function openChat(chat = null) {
   input.focus();
 }
 
+function nearBottom() {
+  return thread.scrollHeight - thread.scrollTop - thread.clientHeight < 32;
+}
+
+async function* streamEvents(body) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let remainder = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      const lines = (remainder + decoder.decode(value, { stream: !done })).split("\n");
+      remainder = done ? "" : lines.pop();
+      for (const line of lines) {
+        if (line.trim()) yield JSON.parse(line);
+      }
+      if (done) return;
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 async function submit(question) {
   if (!question || pending) return;
+  const follow = nearBottom();
+  const focusStop = document.activeElement === send;
   const controller = new AbortController();
   pending = controller;
   showConversation(true);
   input.value = "";
   resizeInput();
+  if (focusStop) stop.focus({ preventScroll: true });
   const response = addTurn(question);
   const status = element("p", "pending", "Searching the help center…");
-  response.append(status);
-  thread.scrollTop = thread.scrollHeight;
+  const draft = element("div", "answer");
+  draft.setAttribute("aria-live", "off");
+  response.append(status, draft);
+  if (follow) thread.scrollTop = thread.scrollHeight;
   const history = (current?.turns || []).slice(-4).map((turn) => ({
     question: turn.question, answer: turn.answer.slice(0, 8000)
   }));
+  let text = "";
+  let turn;
+  let failure = "Couldn’t reach OptiBot. Check your connection and try again.";
   try {
-    const res = await fetch("/api/chat", {
+    const res = await fetch("/api/chat/stream", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
       body: JSON.stringify({ question, history }),
       signal: controller.signal
     });
-    const data = await res.json();
-    if (controller.signal.aborted) return;
     if (!res.ok) {
-      status.className = "error";
-      status.textContent = typeof data.detail === "string" ? data.detail : "Please check your question.";
+      const data = await res.json().catch(() => null);
+      failure = typeof data?.detail === "string" ? data.detail : "Please check your question.";
       return;
     }
-
-    status.remove();
-    const turn = { question, answer: data.answer, sources: data.sources };
-    renderAnswer(response, turn);
-    current ??= { turns: [] };
-    current.turns.push(turn);
-    chats = [current, ...chats.filter((chat) => chat !== current)].slice(0, 20);
-    saveHistory();
+    failure = "The answer was interrupted. Please try again.";
+    for await (const event of streamEvents(res.body)) {
+      if (pending !== controller || controller.signal.aborted) return;
+      if (event.type === "delta" && typeof event.text === "string") {
+        const follow = nearBottom();
+        text += event.text;
+        const visible = text.replace(/\[([^\]\n]+)\]\([^\)\n]*(?:\)|$)/gm, "$1")
+          .replace(/\bhttps?:\/\/[^\s<>]*/gi, "");
+        renderText(draft, visible, []);
+        if (draft.firstChild && status.className === "pending") {
+          status.classList.add("checking");
+          status.textContent = "Draft · Checking sources…";
+        }
+        if (follow) thread.scrollTop = thread.scrollHeight;
+        continue;
+      }
+      if (event.type === "done" && typeof event.answer === "string" && event.answer.trim() && Array.isArray(event.sources)) {
+        turn = { question, answer: event.answer, sources: event.sources };
+      } else if (event.type === "error" && typeof event.detail === "string" && event.detail) {
+        failure = event.detail;
+      }
+      break;
+    }
   } catch {
-    if (controller.signal.aborted) return;
-    status.className = "error";
-    status.textContent = "Couldn’t reach OptiBot. Check your connection and try again.";
+    // A disconnect or malformed event takes the same retry path as an incomplete stream.
   } finally {
     if (pending === controller) {
+      const follow = nearBottom();
+      const restoreFocus = document.activeElement === stop;
       pending = null;
-      if (status.className === "error") {
+      draft.remove();
+      if (turn && !controller.signal.aborted) {
+        status.remove();
+        renderAnswer(response, turn);
+        current ??= { turns: [] };
+        current.turns.push(turn);
+        chats = [current, ...chats.filter((chat) => chat !== current)].slice(0, 20);
+        saveHistory();
+      } else {
+        status.className = controller.signal.aborted ? "stopped" : "error";
+        status.textContent = controller.signal.aborted ? "Answer stopped." : failure;
         const retry = element("button", "retry", "Try again");
         retry.onclick = () => {
           if (pending) return;
@@ -201,9 +267,8 @@ async function submit(question) {
         response.append(retry);
       }
       resizeInput();
-      // Keep the beginning of long answers in view.
-      thread.scrollTop = Math.min(thread.scrollHeight, response.closest("article").offsetTop - thread.offsetTop - 12);
-      if (matchMedia("(pointer: fine)").matches) input.focus();
+      if (restoreFocus) input.focus({ preventScroll: true });
+      if (follow) thread.scrollTop = thread.scrollHeight;
     }
   }
 }
@@ -237,6 +302,7 @@ get("composer").onsubmit = (event) => {
   submit(input.value.trim());
 };
 input.oninput = resizeInput;
+stop.onclick = () => pending?.abort();
 input.onkeydown = (event) => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();

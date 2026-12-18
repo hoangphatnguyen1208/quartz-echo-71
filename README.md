@@ -1,6 +1,6 @@
 # Quartz Echo · OptiBot
 
-OptiBot answers OptiSigns questions with [Gemini File Search](https://ai.google.dev/gemini-api/docs/file-search). The web app and CLI share a [prompt](system_prompt.txt), cite up to three articles and say when no source supports an answer.
+OptiBot answers OptiSigns questions with [Gemini File Search](https://ai.google.dev/gemini-api/docs/file-search). The web app and CLI share a [prompt](system_prompt.txt) and cite up to three articles. Without a verified source, OptiBot says it couldn't find an answer.
 
 [Daily job logs](https://github.com/hoangphatnguyen1208/quartz-echo-71/actions/workflows/daily.yml) · [Full cloud sync](https://github.com/hoangphatnguyen1208/quartz-echo-71/actions/runs/50112996799) · [Chat screenshot](docs/youtube-answer.png)
 
@@ -26,6 +26,8 @@ python main.py --all                # Sync the full English catalog once
 python chat.py "How do I add a YouTube video?"
 python -m uvicorn web:app           # http://127.0.0.1:8000
 ```
+
+The web app streams a draft from `POST /api/chat/stream` (NDJSON). **Stop** discards the draft. Only the final response includes source links and enters chat history. `POST /api/chat` still returns a single JSON response.
 
 For a smaller local run, omit `--all` (35 articles) or pass `--limit N`. To reproduce the daily sync in Docker, use the same `.env` file.
 

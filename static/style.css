@@ -121,10 +121,11 @@ textarea::placeholder { color: #82919a; }
 .toolbar a svg:first-child { color: var(--brand); width: 17px; }
 .toolbar a svg:last-child { width: 14px; }
 #counter { color: var(--muted); font-size: 12px; }
-#send { background: var(--brand); width: 42px; height: 42px; border-radius: 14px; color: white; }
+#send, #stop { background: var(--brand); width: 42px; height: 42px; border-radius: 14px; color: white; }
 #send svg { width: 23px; height: 23px; stroke-width: 2.2; }
 #send:disabled { background: #47bba7; }
-#send:hover:enabled { background: #007d6b; transform: translateY(-1px); }
+#stop { flex: none; font-size: 13px; font-weight: 650; }
+#send:hover:enabled, #stop:hover { background: #007d6b; transform: translateY(-1px); }
 #suggestions { margin-top: 24px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
 #suggestions button {
   position: relative;
@@ -196,6 +197,8 @@ body.chat::before, body.chat::after { opacity: .28; }
 .copy svg { width: 16px; height: 16px; }
 .error { color: #a34c27; }
 .pending { color: var(--muted); animation: pulse 1.25s infinite alternate; }
+.pending.checking { margin-bottom: 8px; font-size: 13px; animation: none; }
+.stopped { color: var(--muted); }
 @keyframes pulse { to { opacity: .55; } }
 .chat #composer { margin-top: 12px; }
 .chat .toolbar { margin-top: 14px; }
@@ -247,7 +250,7 @@ dialog p { font-size: 14px; color: var(--muted); margin: 6px 0 18px; }
   textarea { font-size: 16px; }
   .toolbar { margin-top: 20px; }
   .toolbar a { font-size: 12px; }
-  #send { width: 37px; height: 37px; border-radius: 12px; }
+  #send, #stop { width: 37px; height: 37px; border-radius: 12px; }
   #suggestions { margin-top: 16px; grid-template-columns: 1fr; gap: 9px; }
   #suggestions button { flex-direction: row; align-items: center; gap: 11px; padding: 11px 13px; font-size: 14px; border-radius: 13px; }
   #suggestions button span:nth-child(2) { max-width: none; }
