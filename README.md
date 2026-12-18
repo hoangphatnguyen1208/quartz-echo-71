@@ -16,20 +16,22 @@ The 17 December 2026 [English import](docs/english-full-sync.json) covered **399
 
 ## Run locally
 
-In a Python 3.12 virtual environment, copy [.env.sample](.env.sample) to `.env` if needed. Set `API_KEY` to a [Google AI Studio key](https://aistudio.google.com/api-keys). Use the same Google project and `STORE_NAME` for indexing and chat.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and copy [.env.sample](.env.sample) to `.env` if needed. Set `API_KEY` to a [Google AI Studio key](https://aistudio.google.com/api-keys). Use the same Google project and `STORE_NAME` for indexing and chat.
+
+With an indexed store, start the web app with **`uv run web.py`** and open [localhost:8000](http://127.0.0.1:8000). uv prepares Python 3.12 and the dependencies in [uv.lock](uv.lock) automatically.
 
 ```sh
-python -m pip install -r requirements-dev.txt
-python -m pytest -q                 # Offline tests
-python main.py --all --scrape-only  # Preview all English articles without a key
-python main.py --all                # Sync the full English catalog once
-python chat.py "How do I add a YouTube video?"
-python -m uvicorn web:app           # http://127.0.0.1:8000
+uv run pytest -q                    # Offline tests
+uv run main.py --all --scrape-only  # Preview all English articles without a key
+uv run main.py --all                # Create or update the full English index
+uv run chat.py "How do I add a YouTube video?"
 ```
 
 The web app streams a draft from `POST /api/chat/stream` (NDJSON). **Stop** discards the draft. Only the final response includes source links and enters chat history. `POST /api/chat` still returns a single JSON response.
 
-For a smaller local run, omit `--all` (35 articles) or pass `--limit N`. To reproduce the daily sync in Docker, use the same `.env` file.
+For a smaller local run, omit `--all` (35 articles) or pass `--limit N`. The job logs progress to stderr as it runs and writes the final JSON report to stdout and `reports/last-run.json`.
+
+To reproduce the daily sync in Docker, use the same `.env` file.
 
 ```sh
 docker build -t main.py .

@@ -35,7 +35,9 @@ def find_store(client: genai.Client, *, create: bool = False) -> str:
     if matches:
         return matches[0].name
     if not create:
-        raise SetupError("No knowledge base found. Run python main.py first.")
+        raise SetupError(
+            "No knowledge base found. Create it with 'uv run main.py --all'."
+        )
     return stores.create(
         config={"display_name": label, "embedding_model": "models/gemini-embedding-2"}
     ).name

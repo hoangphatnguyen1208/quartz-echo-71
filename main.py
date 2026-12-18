@@ -7,20 +7,31 @@ from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 
-import httpx
 from dotenv import load_dotenv
-from google.genai.errors import APIError
-
-from gemini import NETWORK_ERRORS, SetupError, find_store, make_client
-from scraper import ARTICLE_LOCALE, scrape
-from sync import SyncError, sync_articles
 
 logger = logging.getLogger(__name__)
 
 
 def run(limit: int | None, scrape_only: bool) -> int:
+    started_at = datetime.now(UTC).isoformat()
+    logger.info(
+        "Starting %s for %s",
+        "Markdown export" if scrape_only else "sync",
+        "all English articles"
+        if limit is None
+        else f"English articles (limit {limit})",
+    )
+
+    # Emit progress before loading the Gemini SDK and HTML parser on a cold start.
+    import httpx
+    from google.genai.errors import APIError
+
+    from gemini import NETWORK_ERRORS, SetupError, find_store, make_client
+    from scraper import ARTICLE_LOCALE, scrape
+    from sync import SyncError, sync_articles
+
     report = {
-        "started_at": datetime.now(UTC).isoformat(),
+        "started_at": started_at,
         "mode": "scrape-only" if scrape_only else "sync",
         "scope": "all" if limit is None else "limited",
         "locale": ARTICLE_LOCALE,
@@ -31,6 +42,7 @@ def run(limit: int | None, scrape_only: bool) -> int:
             articles = scrape(limit)
             output = Path("articles")
             output.mkdir(exist_ok=True)
+            logger.info("Writing Markdown files to %s/", output)
             for article in articles:
                 (output / article.filename).write_text(
                     article.markdown, encoding="utf-8", newline="\n"
@@ -38,9 +50,16 @@ def run(limit: int | None, scrape_only: bool) -> int:
             report["scraped"] = len(articles)
             logger.info("Saved %d Markdown articles in %s/", len(articles), output)
             if client is not None:
+                logger.info("Looking up the Gemini File Search store")
                 store = find_store(client, create=True)
                 report.update(sync_articles(client, store, articles))
         report["status"] = "ok"
+        if not scrape_only:
+            logger.info(
+                "Sync complete (%(added)d added, %(updated)d updated, "
+                "%(skipped)d skipped, %(chunks_embedded)d new chunks)",
+                report,
+            )
         return 0
     except (SetupError, SyncError) as exc:
         report["error"] = str(exc)
@@ -91,7 +110,11 @@ if __name__ == "__main__":
         parser.error("--limit must be positive")
     if not args.scrape_only:
         load_dotenv()
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        datefmt="%H:%M:%S",
+    )
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpx2").setLevel(logging.WARNING)
     raise SystemExit(run(None if args.all_articles else args.limit, args.scrape_only))

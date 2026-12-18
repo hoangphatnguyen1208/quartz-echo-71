@@ -113,6 +113,32 @@ def test_unlimited_scan_follows_cursor_and_filters_catalog(monkeypatch):
     assert [str(url) for url in calls[1:]] == [p["links"]["next"] for p in pages[:-1]]
 
 
+def test_page_progress_is_logged_before_following_request(monkeypatch, caplog):
+    caplog.set_level("INFO", logger="scraper")
+    pages = [
+        {
+            "articles": [_raw(1)],
+            "meta": {"has_more": True},
+            "links": {"next": scraper.ARTICLES_URL + ".json?page=2"},
+        },
+        {"articles": [_raw(2)], "meta": {"has_more": False}},
+    ]
+    calls = []
+
+    def handle(request):
+        assert f"Fetching Zendesk page {len(calls) + 1}" in caplog.messages
+        if len(calls) == 1:
+            assert any("Zendesk page 1 complete" in line for line in caplog.messages)
+        calls.append(request.url)
+        return httpx.Response(200, json=pages[len(calls) - 1])
+
+    monkeypatch.setattr(
+        httpx, "HTTPTransport", lambda **kwargs: httpx.MockTransport(handle)
+    )
+    articles = scraper.scrape(limit=None)
+    assert [item.id for item in articles] == [1, 2]
+
+
 @pytest.mark.parametrize(
     "pages",
     [

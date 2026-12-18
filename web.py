@@ -1,4 +1,4 @@
-"""Local FastAPI interface for OptiBot. Run with uvicorn web:app."""
+"""Local FastAPI interface for OptiBot. Start with uv run web.py."""
 
 import json
 from collections.abc import AsyncGenerator
@@ -123,3 +123,9 @@ def stream_chat(payload: ChatRequest, request: Request) -> StreamingResponse:
         media_type=STREAM_TYPE,
         headers={"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"},
     )
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host="127.0.0.1", port=8000)

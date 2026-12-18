@@ -98,6 +98,24 @@ def test_sync_add_skip_then_update(monkeypatch):
     assert metadata["sha256"] == sha256(changed.markdown.encode()).hexdigest()
 
 
+def test_document_scan_progress_precedes_consuming_entire_listing(caplog):
+    caplog.set_level("INFO", logger="sync")
+    client, _ = fake_client()
+
+    def listing(parent):
+        assert "Listing existing Gemini documents" in caplog.messages
+        yield types.Document()
+        assert "Scanning Gemini document 1" in caplog.messages
+        for _ in range(49):
+            yield types.Document()
+        assert "Scanning Gemini document 50" in caplog.messages
+        yield types.Document()
+
+    client.file_search_stores.documents.list = listing
+    sync.sync_articles(client, "stores/test", [])
+    assert "Gemini scan complete (51 documents, 0 articles)" in caplog.messages
+
+
 def test_failed_update_keeps_existing_document(monkeypatch):
     monkeypatch.setattr(sync, "sleep", lambda _: None)
     client, store = fake_client()

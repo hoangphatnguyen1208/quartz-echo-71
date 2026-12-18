@@ -128,7 +128,12 @@ class _IndexedPart:
 
 def _list_parts(client: genai.Client, store_name: str) -> dict[str, list[_IndexedPart]]:
     index: dict[str, list[_IndexedPart]] = defaultdict(list)
-    for doc in client.file_search_stores.documents.list(parent=store_name):
+    logger.info("Listing existing Gemini documents")
+    documents = client.file_search_stores.documents.list(parent=store_name)
+    count = 0
+    for count, doc in enumerate(documents, start=1):
+        if count == 1 or count % 50 == 0:
+            logger.info("Scanning Gemini document %d", count)
         metadata = {item.key: item.string_value for item in doc.custom_metadata or []}
         article_id = metadata.get("article_id")
         digest = metadata.get("sha256")
@@ -144,11 +149,14 @@ def _list_parts(client: genai.Client, store_name: str) -> dict[str, list[_Indexe
             index[article_id].append(
                 _IndexedPart(doc.name, doc.state, digest, part, parts, url)
             )
+    logger.info("Gemini scan complete (%d documents, %d articles)", count, len(index))
     return index
 
 
 def _wait_for_document(client: genai.Client, name: str) -> bool:
     for attempt in range(POLL_ATTEMPTS):
+        if attempt == 1:
+            logger.info("Waiting for Gemini document indexing")
         if attempt:
             sleep(POLL_INTERVAL)
         try:
@@ -192,6 +200,8 @@ def _upload_part(
                 ],
             },
         )
+    if not operation.done:
+        logger.info("Waiting for Gemini upload (article %d, part %s)", article.id, part)
     for _ in range(POLL_ATTEMPTS):
         if operation.done:
             break
@@ -223,7 +233,9 @@ def sync_articles(
         "files_embedded": 0,
         "chunks_embedded": 0,
     }
-    for article in {article.id: article for article in articles}.values():
+    unique_articles = {article.id: article for article in articles}
+    total = len(unique_articles)
+    for position, article in enumerate(unique_articles.values(), start=1):
         article_id = str(article.id)
         digest = sha256(article.markdown.encode("utf-8")).hexdigest()
         chunks = split_article(article)
@@ -256,6 +268,14 @@ def sync_articles(
                     None,
                 )
             if name is None:
+                logger.info(
+                    "[%d/%d] Uploading %s (part %d/%d)",
+                    position,
+                    total,
+                    article.filename,
+                    part,
+                    len(chunks),
+                )
                 name = _upload_part(
                     client,
                     store_name,
@@ -294,5 +314,13 @@ def sync_articles(
         else:
             action = "skipped"
         stats[action] += 1
-        logger.info("%s %s (%d new chunks)", action, article.filename, uploads)
+        logger.info(
+            "[%d/%d] %s %s (%d new %s)",
+            position,
+            total,
+            action,
+            article.filename,
+            uploads,
+            "chunk" if uploads == 1 else "chunks",
+        )
     return stats

@@ -1,5 +1,6 @@
 """Fetch and normalize public English articles from OptiSigns Support."""
 
+import logging
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -9,6 +10,7 @@ import httpx
 from bs4 import BeautifulSoup, Tag
 from markdownify import MarkdownConverter
 
+logger = logging.getLogger(__name__)
 ARTICLE_LOCALE = "en-us"
 ARTICLES_URL = (
     f"https://support.optisigns.com/api/v2/help_center/{ARTICLE_LOCALE}/articles"
@@ -230,7 +232,8 @@ def scrape(limit: int | None = 35) -> list[Article]:
     ) as client:
         articles = []
         guide_ids = GUIDE_IDS[:limit] if limit is not None else ()
-        for article_id in guide_ids:
+        for position, article_id in enumerate(guide_ids, start=1):
+            logger.info("Fetching pinned Zendesk guide %d/%d", position, len(guide_ids))
             response = client.get(f"{ARTICLES_URL}/{article_id}.json")
             response.raise_for_status()
             guide = response.json()["article"]
@@ -253,6 +256,8 @@ def scrape(limit: int | None = 35) -> list[Article]:
             if next_page in visited_pages:
                 raise RuntimeError("Zendesk repeated an article pagination link")
             visited_pages.add(next_page)
+            page_number = len(visited_pages)
+            logger.info("Fetching Zendesk page %d", page_number)
             response = client.get(next_page, params=params)
             response.raise_for_status()
             page = response.json()
@@ -266,8 +271,15 @@ def scrape(limit: int | None = 35) -> list[Article]:
                         continue
                 articles.append(convert_article(raw))
                 seen.add(article_id)
+                if len(articles) == 1 or len(articles) % 25 == 0:
+                    logger.info("Converted to Markdown (%d so far)", len(articles))
                 if len(articles) == limit:
                     break
+            logger.info(
+                "Zendesk page %d complete (%d total)",
+                page_number,
+                len(articles),
+            )
             next_page = (page.get("links") or {}).get("next")
             if limit is None:
                 has_more = (page.get("meta") or {}).get("has_more")
